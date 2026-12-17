@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Train a building energy forecaster in your browser</title>
+<style>
+:root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--card:#fff;--line:#e4e3dd;--bad:#D55E00}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--fg:#ecebe6;--muted:#9a9990;--card:#1e1e1c;--line:#33332f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:980px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.5rem;margin:.2rem 0}
+p.lead{color:var(--muted);margin:.2rem 0 1rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{display:flex;flex-direction:column;font-size:.8rem;color:var(--muted);gap:4px}
+select,input[type=range],button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px}
+button{cursor:pointer}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.85rem;margin:8px 0}
+.legend span{display:flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:14px;height:3px;border-radius:2px}
+svg{width:100%;height:auto;display:block}
+.axis text{fill:var(--muted);font-size:11px}.axis line{stroke:var(--line)}
+table{border-collapse:collapse;width:100%;font-size:.85rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+.kpis{display:flex;flex-wrap:wrap;gap:22px}.kpi b{display:block;font-size:1.3rem}.kpi span{color:var(--muted);font-size:.8rem}
+.note{color:var(--muted);font-size:.8rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Train a building energy forecaster in your browser</h1>
+<p class="lead">A small simulator makes hourly cooling, lighting and plug loads for a building in a hot-humid climate. A ridge regression is trained here, in JavaScript, to forecast 24 hours ahead from the previous load, calendar and a noisy weather forecast. Change the settings and retrain. All data is simulated.</p>
+
+<div class="card">
+  <div class="controls">
+    <label>Building type<select id="type"><option>office</option><option>retail</option><option>school</option><option>lab</option></select></label>
+    <label>Load<select id="tgt"><option>cooling</option><option>lighting</option><option>plug</option></select></label>
+    <label><span>Training days: <b id="tdv">90</b></span><input id="td" type="range" min="21" max="150" step="1" value="90"></label>
+    <label><span>Weather forecast error: <b id="wev">1.0</b> &deg;C</span><input id="we" type="range" min="0" max="3" step="0.1" value="1"></label>
+    <label>Random seed<select id="seed"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+    <label><span>&nbsp;</span><button id="go">Retrain</button></label>
+  </div>
+  <div class="legend">
+    <span><i class="sw" style="background:#6b6b66"></i>Actual</span>
+    <span><i class="sw" style="background:#999;border-top:2px dashed #999;height:0"></i>Seasonal naive (same hour last week)</span>
+    <span><i class="sw" style="background:#0072B2"></i>Ridge model</span>
+    <span><svg width="12" height="12" viewBox="0 0 12 12" style="width:12px"><circle cx="6" cy="6" r="4.5" fill="none" stroke="#D55E00" stroke-width="2"/></svg>Flagged hour</span>
+  </div>
+  <div id="chart"></div>
+</div>
+
+<div class="card">
+  <div class="kpis" id="kpis"></div>
+</div>
+
+<div class="card">
+  <strong>Fault detection from forecast errors</strong>
+  <div class="controls" style="margin-top:8px">
+    <label><span>Threshold: <b id="kv">5.0</b> sigma</span><input id="k" type="range" min="2" max="8" step="0.1" value="5"></label>
+    <label><span>Inject 6 fault events into the test fortnight</span><select id="inj"><option value="1">Yes</option><option value="0">No</option></select></label>
+  </div>
+  <p id="det" class="note"></p>
+</div>
+
+<div class="card">
+  <strong>Benchmark from the Python project</strong> <span class="note">(24-hour-ahead, CV(RMSE) %, 8 buildings, 3 rolling folds; lower is better)</span>
+  <div style="overflow-x:auto"><table>
+  <tr><th>Model</th><th>cooling</th><th>lighting</th><th>plug</th></tr>
+  <tr><td>Seasonal naive</td><td>55.2</td><td>45.3</td><td>33.1</td></tr>
+  <tr><td>Ridge</td><td>36.4</td><td>27.6</td><td>21.0</td></tr>
+  <tr><td>Gradient boosting</td><td><b>22.9</b></td><td><b>16.2</b></td><td><b>13.6</b></td></tr>
+  <tr><td>MLP, one per target</td><td>23.9</td><td>18.5</td><td>15.5</td></tr>
+  <tr><td>MLP, multi-task</td><td>23.5</td><td>18.5</td><td>16.0</td></tr>
+  </table></div>
+  <p class="note">The browser model is a plain ridge regression with a simplified simulator, so its errors are not directly comparable with this table. Averaged over building types and seeds it beats the seasonal-naive baseline, though not in every single run, and it does not match the boosted trees. In the Python benchmark, one multi-task network did not beat separate networks. The data is synthetic, so none of this describes a real building.</p>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function rng(seed){let a=seed>>>0;return()=>{a+=0x6D2B79F5;let t=a;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+function normal(r){let u=0,v=0;while(!u)u=r();v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+const sig=x=>1/(1+Math.exp(-x));
+const ARCH={office:{area:5,plug:7,light:6,gain:4,open:8,close:18,wk:.08,lunch:.2},retail:{area:3.5,plug:5,light:12,gain:4.5,open:10,close:22,wk:.95,lunch:0},
+ school:{area:4,plug:3,light:7,gain:3.2,open:7.5,close:15.5,wk:.02,lunch:.1},lab:{area:2.5,plug:18,light:9,gain:6,open:8,close:19,wk:.25,lunch:.15}};
+const DAYS=150+14+8;
+function simulate(type,seed,wErr){
+  const r=rng(seed*7919),A=ARCH[type],N=DAYS*24,dow0=2; // simulation starts on a Wednesday
+  const temp=new Float64Array(N),fc=new Float64Array(N),sol=new Float64Array(N),rh=new Float64Array(N);
+  const cloud=Array.from({length:DAYS},()=>Math.min(1,Math.max(.25,.67+.2*normal(r))));
+  let ar=0,fe=0;const fcRaw=new Float64Array(N);
+  for(let i=0;i<N;i++){const h=i%24,d=Math.floor(i/24);ar=.97*ar+.35*normal(r);
+    const s=Math.max(0,Math.sin(Math.PI*(h-6.5)/12));let t=27.5+3.5*Math.sin(2*Math.PI*(h-9)/24)+ar-1.2*(1-cloud[d])*s;
+    temp[i]=t;sol[i]=s*cloud[d];rh[i]=Math.min(100,Math.max(40,80-2.2*(t-27.5)+3*normal(r)));fe=.98*fe+.15*normal(r);fcRaw[i]=fe}
+  let m=0,v=0;for(const x of fcRaw)m+=x;m/=N;for(const x of fcRaw)v+=(x-m)**2;const sd=Math.sqrt(v/N)||1;
+  for(let i=0;i<N;i++)fc[i]=temp[i]+(fcRaw[i]-m)/sd*wErr;
+  const occ=new Float64Array(N),dayF=Array.from({length:DAYS},()=>.85+.2*r());
+  for(let i=0;i<N;i++){const h=i%24,d=Math.floor(i/24),dow=(dow0+d)%7;
+    let b=sig((h-A.open)/.7)-sig((h-A.close)/.7);b*=1-A.lunch*Math.exp(-((h-12.75)**2)/.8);
+    occ[i]=Math.max(0,b*(dow>=5?A.wk:1)*dayF[d])}
+  const a=A.area*(.7+.7*r()),setp=22+2*r(),L={cooling:new Float64Array(N),lighting:new Float64Array(N),plug:new Float64Array(N)};
+  const nz=[0,0,0];
+  for(let i=0;i<N;i++){const o=occ[i];
+    const base={cooling:5*a*A.gain*(.28*Math.max(0,temp[i]-setp)*(.25+.75*o)+.06*sol[i]*(.4+.6*o)+.012*Math.max(0,rh[i]-70)*o+.15*o),
+      lighting:a*A.light*(.08+.92*o)*(1-.3*sol[i]),plug:a*A.plug*(.22+.78*o)};
+    ['cooling','lighting','plug'].forEach((k,j)=>{nz[j]=.8*nz[j]+.05*normal(r);L[k][i]=base[k]*Math.exp(nz[j])})}
+  return{N,L,fc,rh,area:a};
+}
+function features(S,tgt,t){ // origin t, target t+24
+  const y=S.L[tgt],T=t+24,h=T%24,dow=(2+Math.floor(T/24))%7,wk=dow>=5?1:0,f=[1];
+  const lg=k=>Math.log1p(y[t-k]);
+  f.push(lg(0),lg(1),lg(2),lg(23),lg(24),lg(25),lg(167));
+  let s24=0;for(let k=0;k<24;k++)s24+=y[t-k];f.push(Math.log1p(s24/24));
+  f.push(Math.log1p(y[T-168]));
+  for(let k=0;k<24;k++)f.push(h===k&&!wk?1:0);
+  for(let k=0;k<24;k++)f.push(h===k&&wk?1:0);
+  const occp=Math.log1p(y[T-168]),tt=S.fc[T]-23;
+  f.push(tt,Math.max(0,tt),Math.max(0,tt)*occp);
+  for(let k=0;k<24;k++)f.push(h===k?Math.max(0,tt):0);
+  for(let k=0;k<24;k++)f.push(h===k&&!wk?Math.max(0,tt):0);
+  f.push(S.rh[t]/100,Math.max(0,S.fc[T]-23)*S.rh[t]/100);
+  return f;
+}
+function solve(M,b){const n=b.length;for(let i=0;i<n;i++){let p=i;for(let r=i+1;r<n;r++)if(Math.abs(M[r][i])>Math.abs(M[p][i]))p=r;[M[i],M[p]]=[M[p],M[i]];[b[i],b[p]]=[b[p],b[i]];
+  for(let r=i+1;r<n;r++){const f=M[r][i]/M[i][i];for(let c=i;c<n;c++)M[r][c]-=f*M[i][c];b[r]-=f*b[i]}}
+  const x=new Array(n).fill(0);for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=M[i][c]*x[c];x[i]=s/M[i][i]}return x}
+function ridge(X,y,lam){const p=X[0].length,A=Array.from({length:p},()=>new Array(p).fill(0)),b=new Array(p).fill(0);
+  for(let n=0;n<X.length;n++){const x=X[n];for(let i=0;i<p;i++){b[i]+=x[i]*y[n];for(let j=i;j<p;j++)A[i][j]+=x[i]*x[j]}}
+  for(let i=0;i<p;i++){for(let j=0;j<i;j++)A[i][j]=A[j][i];if(i>0)A[i][i]+=lam}return solve(A,b)}
+const dot=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s};
+const med=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+let last=null;
+function run(){
+  const type=$('type').value,tgt=$('tgt').value,td=+$('td').value,seed=+$('seed').value,we=+$('we').value;
+  const S=simulate(type,seed,we),testStart=(DAYS-14-1)*24,trainEnd=testStart; // target times before testStart
+  const first=Math.max(168,testStart-td*24-24);
+  const X=[],Y=[];
+  for(let t=first;t+24<trainEnd;t++){X.push(features(S,tgt,t));Y.push(Math.log1p(S.L[tgt][t+24]))}
+  const w=ridge(X,Y,3);
+  const resid=X.map((x,i)=>Math.expm1(dot(w,x))-Math.expm1(Y[i]));
+  const nTest=14*24,act=[],mod=[],nai=[];
+  for(let i=0;i<nTest;i++){const T=testStart+i,t=T-24;act.push(S.L[tgt][T]);mod.push(Math.max(0,Math.expm1(dot(w,features(S,tgt,t)))));nai.push(S.L[tgt][T-168])}
+  const r=rng(seed*31+5),faults=[];
+  if($('inj').value==='1'){const sc=Math.max(...act)*.25;for(let e=0;e<6;e++){const st=Math.floor(24+r()*(nTest-60)),len=1+Math.floor(r()*3);for(let k=0;k<len;k++){act[st+k]=act[st+k]*2.2+sc*.5;faults.push(st+k)}}}
+  last={type,tgt,act,mod,nai,faults:new Set(faults),sigma:1.4826*med(resid.map(v=>Math.abs(v-med(resid)))),mres:med(resid),nTrain:X.length};
+  draw();
+}
+const cv=(a,p)=>{let s=0,m=0;for(let i=0;i<a.length;i++){s+=(a[i]-p[i])**2;m+=a[i]}m/=a.length;return 100*Math.sqrt(s/a.length)/m};
+function draw(){
+  if(!last)return;const{act,mod,nai,faults,sigma,mres,tgt,type,nTrain}=last,n=act.length,k=+$('k').value;
+  const W=940,H=320,Lm=46,R=10,T=10,B=26,pw=W-Lm-R,ph=H-T-B;let mx=Math.max(...act,...mod,...nai)*1.08;
+  const x=i=>Lm+pw*i/(n-1),y=v=>T+ph*(1-v/mx);let g='<g class="axis">';
+  for(let i=0;i<=4;i++){const v=mx*i/4;g+=`<line x1="${Lm}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text x="${Lm-6}" y="${y(v)+4}" text-anchor="end">${v.toFixed(0)}</text>`}
+  for(let d=0;d<14;d+=2)g+=`<text x="${x(Math.min(n-1,d*24))}" y="${H-6}" text-anchor="middle">day ${d+1}</text>`;
+  g+=`<text transform="rotate(-90 12 ${H/2})" x="12" y="${H/2}" text-anchor="middle" style="font-size:10px">${tgt} (kW)</text></g>`;
+  const line=(a,c,w,d)=>`<polyline fill="none" stroke="${c}" stroke-width="${w}" ${d?'stroke-dasharray="4 3"':''} points="${a.map((v,i)=>x(i)+','+y(v)).join(' ')}"/>`;
+  g+=line(nai,'#999',1.2,true)+line(act,'#6b6b66',1.8)+line(mod,'#0072B2',1.4);
+  const flag=[];for(let i=0;i<n;i++)if(Math.abs(act[i]-mod[i]-mres)>k*sigma)flag.push(i);
+  flag.forEach(i=>g+=`<circle cx="${x(i)}" cy="${y(act[i])}" r="4" fill="none" stroke="#D55E00" stroke-width="2"/>`);
+  $('chart').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Forecast versus actual load">${g}</svg>`;
+  const e1=cv(act,mod),e2=cv(act,nai);
+  $('kpis').innerHTML=`<div class="kpi"><b>${type}</b><span>${nTrain.toLocaleString()} training hours</span></div><div class="kpi"><b>${e1.toFixed(1)}%</b><span>CV(RMSE), ridge, test fortnight</span></div><div class="kpi"><b>${e2.toFixed(1)}%</b><span>CV(RMSE), seasonal naive</span></div>`;
+  const tp=flag.filter(i=>faults.has(i)).length;
+  $('det').textContent=faults.size?`${flag.length} hours flagged. Of ${faults.size} injected fault hours, ${tp} were caught; ${flag.length-tp} flags were not injected faults (normal forecast misses). Sigma ${sigma.toFixed(2)} kW from training residuals.`:`${flag.length} hours flagged with no faults injected, so every flag is a normal forecast miss. Sigma ${sigma.toFixed(2)} kW.`;
+}
+$('td').oninput=()=>$('tdv').textContent=$('td').value;$('we').oninput=()=>$('wev').textContent=(+$('we').value).toFixed(1);
+$('k').oninput=()=>{$('kv').textContent=(+$('k').value).toFixed(1);draw()};
+$('go').onclick=run;['type','tgt','seed','inj'].forEach(i=>$(i).onchange=run);
+run();
+</script>
+</body>
+</html>
